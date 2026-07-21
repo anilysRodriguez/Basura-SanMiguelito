@@ -1,0 +1,148 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'Plataforma serverless para reportes de basura acumulada - San Miguelito
+  Proyecto Semestral - Aplicaciones Distribuidas
+
+  '
+Parameters:
+  EmailNotificacion:
+    Type: String
+    Description: "Correo de la autoridad que recibir\xE1 notificaci\xF3n de zonas\
+      \ cr\xEDticas"
+Globals:
+  Function:
+    Timeout: 10
+    MemorySize: 256
+    Runtime: python3.12
+Resources:
+  TablaReportes:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Reportes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: reporteId
+        AttributeType: S
+      - AttributeName: zonaId
+        AttributeType: S
+      KeySchema:
+      - AttributeName: reporteId
+        KeyType: HASH
+      GlobalSecondaryIndexes:
+      - IndexName: ZonaIndex
+        KeySchema:
+        - AttributeName: zonaId
+          KeyType: HASH
+        Projection:
+          ProjectionType: ALL
+  TablaZonasCriticas:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ZonasCriticas
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+      - AttributeName: zonaId
+        AttributeType: S
+      KeySchema:
+      - AttributeName: zonaId
+        KeyType: HASH
+  TopicoZonasCriticas:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: ZonasCriticasSanMiguelito
+  SuscripcionEmail:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn:
+        Ref: TopicoZonasCriticas
+      Protocol: email
+      Endpoint:
+        Ref: EmailNotificacion
+  FuncionReportar:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: FuncionReportar
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          TABLA_REPORTES:
+            Ref: TablaReportes
+          TABLA_ZONAS:
+            Ref: TablaZonasCriticas
+          TOPICO_SNS:
+            Ref: TopicoZonasCriticas
+          UMBRAL_CRITICO: '3'
+      Policies:
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: TablaReportes
+      - DynamoDBCrudPolicy:
+          TableName:
+            Ref: TablaZonasCriticas
+      - SNSPublishMessagePolicy:
+          TopicName:
+            Fn::GetAtt:
+            - TopicoZonasCriticas
+            - TopicName
+      Events:
+        PostReporte:
+          Type: Api
+          Properties:
+            Path: /reportes
+            Method: post
+            RestApiId:
+              Ref: ApiReportes
+    Metadata:
+      SamResourceId: FuncionReportar
+  FuncionConsultar:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: FuncionConsultar
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          TABLA_REPORTES:
+            Ref: TablaReportes
+          TABLA_ZONAS:
+            Ref: TablaZonasCriticas
+      Policies:
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: TablaReportes
+      - DynamoDBReadPolicy:
+          TableName:
+            Ref: TablaZonasCriticas
+      Events:
+        GetReportes:
+          Type: Api
+          Properties:
+            Path: /reportes
+            Method: get
+            RestApiId:
+              Ref: ApiReportes
+        GetEstadisticas:
+          Type: Api
+          Properties:
+            Path: /estadisticas
+            Method: get
+            RestApiId:
+              Ref: ApiReportes
+    Metadata:
+      SamResourceId: FuncionConsultar
+  ApiReportes:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: '''GET,POST,OPTIONS'''
+        AllowHeaders: '''Content-Type'''
+        AllowOrigin: '''*'''
+Outputs:
+  ApiEndpoint:
+    Description: URL base de la API
+    Value:
+      Fn::Sub: https://${ApiReportes}.execute-api.${AWS::Region}.amazonaws.com/prod
+  TopicoArn:
+    Description: "ARN del t\xF3pico SNS"
+    Value:
+      Ref: TopicoZonasCriticas
